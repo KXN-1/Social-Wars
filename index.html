@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2b86b8">
+  <meta name="description" content="Fortaleza Viva: construye tu aldea medieval, entrena tropas y conquista fortalezas rivales. Juego de navegador gratuito y de código abierto.">
+  <title>Fortaleza Viva</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏰</text></svg>">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- HUD superior: recursos, nivel, XP -->
+  <header id="hud"></header>
+
+  <!-- Panel del edificio seleccionado -->
+  <section id="selPanel" class="panel hidden"></section>
+
+  <!-- Barra Confirmar/Cancelar al colocar edificios -->
+  <section id="placeBar" class="panel hidden"></section>
+
+  <!-- Tutorial -->
+  <aside id="tutorial" class="hidden"></aside>
+
+  <!-- HUD de batalla -->
+  <section id="battleHud" class="hidden"></section>
+
+  <!-- Botonera inferior -->
+  <nav id="bottomNav">
+    <button id="btnBuild" data-act="openBuild"><span>🔨</span>Construir</button>
+    <button id="btnArmy" data-act="openArmy"><span>⚔️</span>Ejército</button>
+    <button id="btnAttack" data-act="openAttack"><span>🗺️</span>Atacar</button>
+    <button id="btnMissions" data-act="openMissions"><span>📜</span>Misiones<i id="missionBadge" class="badge hidden">0</i></button>
+    <button id="btnSettings" data-act="openSettings"><span>⚙️</span>Ajustes</button>
+  </nav>
+
+  <!-- Ventana modal genérica -->
+  <div id="modal" class="hidden">
+    <div class="modal-box">
+      <div class="modal-head"><h2 id="modalTitle"></h2><button class="x" data-act="closeModal" aria-label="Cerrar">✕</button></div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+  <input type="file" id="importFile" accept=".json,application/json" hidden>
+
+  <div id="loading">🏰 Cargando Fortaleza Viva…</div>
+  <noscript>Fortaleza Viva necesita JavaScript activado.</noscript>
+
+  <!--
+    Carga del juego:
+    - Servido por http(s) (GitHub Pages, servidor local): se usan los módulos ES de js/.
+    - Abierto con doble clic (file://): los navegadores bloquean los módulos ES, así que se carga
+      js/bundle.js, que es el mismo código unido en un solo archivo (se regenera con tools/bundle.mjs).
+  -->
+  <script>
+    (function () {
+      var s = document.createElement('script');
+      if (location.protocol === 'file:') {
+        s.src = 'js/bundle.js';
+      } else {
+        s.type = 'module';
+        s.src = 'js/main.js';
+      }
+      s.onerror = function () {
+        document.getElementById('loading').textContent = 'No se pudo cargar el juego. Revisa que la carpeta js/ esté completa.';
+      };
+      document.body.appendChild(s);
+    })();
+  </script>
+</body>
+</html>

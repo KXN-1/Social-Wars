@@ -1,0 +1,19 @@
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores
+.vscode/
+.idea/
+*.swp
+
+# Node (solo si usas tools/bundle.mjs con dependencias en el futuro)
+node_modules/
+npm-debug.log*
+
+# Archivos generados para distribuir
+*.zip
+
+# Partidas exportadas durante pruebas
+fortaleza-viva-partida-*.json
