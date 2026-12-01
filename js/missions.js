@@ -1,4 +1,4 @@
-// missions.js — Misiones/logros con recompensa en gemas y tutorial guiado de 5 pasos.
+// missions.js — Misiones/logros con recompensa en créditos y tutorial guiado de 5 pasos.
 import { MISSIONS, TUTORIAL_STEPS } from './data.js';
 import { state, statValue } from './state.js';
 import { emit } from './utils.js';
@@ -16,7 +16,7 @@ export function claimMission(id) {
   const st = missionStatus(m);
   if (!st.done || st.claimed) return false;
   state.claimed[id] = true;
-  state.res.gems += m.gems;
+  state.res.credits += m.credits;
   emit('res');
   emit('missions');
   return true;
@@ -41,8 +41,8 @@ export function checkTutorial() {
     state.tutorial.done = true;
     if (!state.tutorial.rewarded) {
       state.tutorial.rewarded = true; // la recompensa solo se da una vez
-      state.res.gems += 10;
-      emit('toast', '🎉 ¡Tutorial completado! +10 💎');
+      state.res.credits += 10;
+      emit('toast', '¡Tutorial completado! +10 créditos');
       emit('res');
     }
   }
