@@ -1,113 +1,181 @@
-# Documento de diseño — Fortaleza Viva
+# Documento de diseño — Fortaleza Viva (v2)
 
-Este documento explica las mecánicas y las fórmulas de balance. **Todos los números viven en `js/data.js`**
-(`CONFIG`, `SCALE`, `BUILDINGS`, `TROOPS`, `MISSIONS`), así que se puede rebalancear el juego sin tocar la lógica.
+Ambientación: **militar y de ciencia ficción, con humor y sin magia**. Una invasión mixta de monstruos mutantes,
+ciborgs y robots cae del cielo; el jugador comanda una base militar que se reconstruye y contraataca.
 
-## 1. Bucle principal
+Todos los nombres y números viven en **`js/data.js`** (`CONFIG`, `SCALE`, `BUILDINGS`, `TURRET_WEAPONS`, `TROOPS`,
+`ENEMIES`, `CAMPAIGN`, `MISSIONS`, `TUTORIAL_STEPS`).
 
-```
-construir → producir → recoger → entrenar → atacar → botín + XP → mejorar → …
-```
+---
 
-- La economía avanza con el **tiempo real** (`Date.now()`): obras, producción y entrenamiento siguen aunque la pestaña esté oculta.
-- Al cargar la partida se aplica el tiempo transcurrido desde el último guardado, con un **máximo de 8 h** (`CONFIG.offlineMaxHours`).
-- Se guarda en `localStorage` cada 10 s (`CONFIG.saveIntervalMs`), al ocultar la pestaña y al cerrarla.
+## 1. Estilo visual
 
-## 2. Fórmulas de escalado
+El arte se dibuja **por código** (Canvas 2D). No hay imágenes externas ni emojis.
 
-Con `n` = nivel del edificio o tropa (1–5):
+| Regla | Dónde se aplica |
+|---|---|
+| Cartoon colorido con **contorno oscuro de 2,5 px** (`OUTLINE_W`) | `render/palette.js` |
+| **Paleta limitada de 24 colores** (`PAL`); las variantes claras y oscuras se derivan con `shade()` | `render/palette.js` |
+| Luz siempre desde **arriba a la izquierda**: techo claro, pared izquierda clara y pared derecha oscura (`faceColors`) | `render/shapes.js` |
+| **Sombra proyectada suave** bajo cada edificio, unidad, árbol y helicóptero | `textures.softShadow`, `unitsArt` |
+| Texturas procedurales: concreto salpicado, chapa con remaches, camuflaje y madera | `shapes.texture` |
+| Terreno con **value noise + fbm** y decoración fija por semilla | `render/textures.js`, `world/terrain.js` |
+| Facción del jugador: concreto, oliva y azul. Invasores: metal oscuro, granate y cristales morados | `FACTIONS` en `palette.js` |
 
-| Concepto | Fórmula | Constante |
-|---|---|---|
-| Coste para alcanzar el nivel n | `costeBase × 1.6^(n−1)` | `SCALE.cost` |
-| Producción por hora | `base × 1.4^(n−1)` | `SCALE.production` |
-| Vida de edificios | `base × 1.35^(n−1)` | `SCALE.hp` |
-| Daño de tropas y torres | `base × 1.25^(n−1)` | `SCALE.damage` |
-| Vida de tropas | `base × 1.2^(n−1)` | `SCALE.troopHp` |
-| Tiempo de obra | `tiempoBase × 2.2^(n−1)` | `SCALE.time` |
-| Capacidad (Ayuntamiento/Almacén) | `base × 1.5^(n−1)` | `SCALE.capacity` |
-| Capacidad de ejército por cuartel | `15 × 1.3^(n−1)` | `SCALE.army` |
-| XP para pasar del nivel de jugador L al L+1 | `100 × 1.45^(L−1)` | `SCALE.xp` |
-| Gemas para acelerar | `ceil(minutosRestantes × 1)` (mínimo 1) | `CONFIG.gemsPerMinute` |
+### Edificios por nivel
+Cada edificio tiene su forma propia en `render/buildingsArt.js` (`ART.<tipo>`). Además, todos suman detalles al
+subir de nivel:
 
-Ejemplo: una Granja (coste base 60 🪙 + 40 🪵, 300 🍖/h) a nivel 3 cuesta `60×1.6² ≈ 154 🪙` y `102 🪵`,
-y produce `300×1.4² = 588 🍖/h`.
+- **Nivel 1**: prefabricado y liso.
+- **Nivel 2**: sacos de arena delanteros y antena con luz.
+- **Nivel 3**: blindaje metálico, más ventanas y luces.
+- **Nivel 4**: paneles solares y bandera.
+- **Nivel 5**: baliza dorada y módulos extra (la "fortaleza tecnológica").
 
-## 3. Edificios
+La altura crece un 12 % por nivel.
 
-| Edificio | Tamaño | Coste base | Tiempo | Función |
-|---|---|---|---|---|
-| Ayuntamiento | 3×3 | 400 🪙 400 🪵 | 40 s | Capacidad base de 1000. Su nivel es el **nivel máximo** del resto de edificios y define cuántos de cada tipo puedes tener (`maxCount`). Para subirlo hace falta nivel de jugador `[1, 2, 4, 6, 9]`. |
-| Granja | 2×2 | 60 🪙 40 🪵 | 10 s | 300 🍖/h |
-| Mina | 2×2 | 60 🍖 60 🪵 | 15 s | 240 🪙/h |
-| Aserradero | 2×2 | 60 🪙 40 🍖 | 12 s | 270 🪵/h |
-| Almacén | 2×2 | 150 🪙 200 🪵 | 20 s | +1500 de capacidad de cada recurso |
-| Cuartel | 3×3 | 200 🪙 150 🪵 | 20 s | +15 de capacidad de ejército. Cada cuartel entrena en paralelo (más velocidad). |
-| Torre defensiva | 2×2 | 250 🪙 150 🪵 | 25 s | 20 de daño, alcance 6, 1 disparo/s |
-| Muralla | 1×1 | 15 🪙 | 2 s | Bloquea a las tropas atacantes |
-| Árbol / Flores / Fuente | 1×1 / 2×2 | 20 🪙 / 15 🍖 / 300 🪙 | 1–5 s | Decoración: XP al colocar (3 / 2 / 20) |
+### Rendimiento
+- Cada combinación tipo/nivel/facción se dibuja **una vez** en un `OffscreenCanvas` (`cachedSprite`) y luego solo
+  se copia con `drawImage`. El terreno completo y la capa de caminos también son imágenes cacheadas.
+- Las partes animadas (cabezas de torreta, radar, humo, unidades) son trazos vectoriales ligeros que se dibujan en
+  cada frame.
+- **Medición:** con 150 edificios, 40 unidades combatiendo y unas 100 partículas, el trabajo medio por frame es de
+  unos **3,2 ms** (0,5 ms de simulación y 2,8 ms de dibujo) a 1246×622 px con DPR 1,25, frente al presupuesto de
+  16,7 ms de 60 FPS. Se midió en un solo equipo con una prueba sintética (simulación y dibujo llamados 120 veces);
+  el peor frame aislado llegó a 35 ms, probablemente al crear sprites nuevos o calcular varios A* a la vez.
+  Con `?fps` el juego muestra los FPS y los ms por frame, y `window.fvStress()` monta esa misma prueba.
 
-- **Constructores:** 2 obras simultáneas (`CONFIG.builders`). Murallas y decoración no ocupan constructor.
-- **Buffer de producción:** cada productor guarda hasta 8 h de producción. La burbuja de recoger aparece a partir del 2 % del buffer.
-- **Venta:** devuelve el 50 % del coste del nivel actual (`CONFIG.sellRefund`).
-- Mientras un edificio se mejora sigue produciendo al nivel anterior.
+### Unidades animadas
+`render/unitsArt.js` arma cada unidad por piezas (piernas, torso, cabeza, brazos, arma) y las anima:
 
-## 4. Tropas (piedra-papel-tijera)
+| Estado | Cómo se ve |
+|---|---|
+| `spawn` | escala 0,55 → 1 con rebote y salto al salir de la cápsula |
+| `idle` | respiración (balanceo leve) |
+| `walk` | piernas alternas, cuerpo que sube y baja y orugas que giran |
+| `attack` | anticipación (0,12 s hacia atrás), fogonazo y retroceso; el daño llega al terminar la anticipación |
+| `hurt` | parpadeo blanco, empuje y número de daño flotante |
+| `die` | orgánicos: se encogen y salpican baba. Robots y ciborgs: explotan con chispas, piezas y humo negro. Soldados: caen entre polvo |
 
-| Tropa | ❤️ | ⚔️ | Alcance | Velocidad | 🏠 | Coste | Ventaja (×daño) |
-|---|---|---|---|---|---|---|---|
-| Guerrero | 110 | 14 | cuerpo a cuerpo | 1.3 | 1 | 30 🍖 | ×1.6 vs Arquero, ×1.2 vs Gigante |
-| Arquero | 50 | 11 | 4 | 1.4 | 1 | 35 🍖 15 🪙 | ×1.6 vs Mago, ×1.3 vs Gigante |
-| Gigante | 600 | 20 | cuerpo a cuerpo | 0.7 | 4 | 120 🍖 40 🪙 | ×3 vs Muralla, ×1.3 vs edificios. Prefiere atacar defensas. |
-| Mago | 75 | 26 (área 1.3) | 3 | 1.1 | 3 | 90 🍖 80 🪙 | ×1.6 vs Guerrero; el daño en área castiga a los grupos |
+La barra de vida solo aparece cuando la unidad está herida. El jefe tiene su propia barra en el HUD.
 
-- El **nivel de las tropas** es el nivel del mejor Cuartel. El Gigante necesita Cuartel 2 y el Mago, Cuartel 3.
-- La cola de entrenamiento avanza a `nº de cuarteles` veces la velocidad normal.
+## 2. Mapa
+- Cuadrícula jugable de **30×30** en el centro, rodeada de 9 casillas de terreno decorativo con mar y playa al
+  suroeste, pista de aterrizaje y río al sureste, colinas con acantilados (3 alturas) y bosque al noroeste, y bosque
+  con hangares y contenedores al noreste. En el borde hay niebla.
+- **Parcelas**: la base se divide en 3×3 parcelas de 10×10. Se empieza con 2 abiertas (`CONFIG.parcelsStart`).
+  Despejar la siguiente cuesta `400 dinero + 300 metal × 1,8^(despejadas − 2)` y tiene que tocar una abierta.
+- **Caminos automáticos**: A\* de 4 direcciones desde la puerta de cada edificio hasta el Cuartel General
+  (`world/paths.js`). Se recalculan al cambiar los edificios. Son de tierra y pasan a asfalto con el Cuartel General
+  en nivel 3.
+- La grilla solo se dibuja al colocar o mover edificios.
+- **Día y noche**: ciclo de 10 minutos reales (`CONFIG.dayLengthMin`). De noche se oscurece la escena y se encienden
+  las luces de las ventanas, antenas y balizas.
+
+## 3. Fórmulas de escalado
+
+Con `n` = nivel (1–5):
+
+| Concepto | Fórmula |
+|---|---|
+| Coste para alcanzar el nivel n | `base × 1.6^(n−1)` |
+| Producción por hora | `base × 1.4^(n−1) × (1 + bono de Generadores)` |
+| Vida de edificios | `base × 1.35^(n−1)` |
+| Daño de tropas, invasores y torretas | `base × 1.25^(n−1)` (tropas: `× (1 + bono de Laboratorio)`) |
+| Vida de tropas e invasores | `base × 1.2^(n−1)` |
+| Tiempo de obra | `base × 2.2^(n−1)` |
+| Capacidad (Cuartel General y Silo) | `base × 1.5^(n−1)` |
+| Plazas por Campo de entrenamiento | `15 × 1.3^(n−1)` |
+| XP para subir del nivel L | `100 × 1.45^(L−1)` |
+| Créditos para acelerar | `ceil(minutos restantes)` |
+
+**Bonos de apoyo:**
+- Generador: +5 % de producción por nivel (suma de todos, con un máximo de +50 %).
+- Radar: +5 % de botín por nivel y +6 de defensa por nivel.
+- Laboratorio: +4 % de daño de tus tropas por nivel del mejor Laboratorio.
+- Helipuerto: 1 bombardeo por ataque (4 bombas de área 1,6).
+
+## 4. Tropas e invasores
+
+| Tropa | Vida | Daño | Alcance | Plazas | Requiere | Ventaja |
+|---|---|---|---|---|---|---|
+| Soldado | 110 | 12 | 2,2 | 1 | Campo 1 | ×1,6 vs Francotirador |
+| Francotirador | 50 | 26 | 5 | 1 | Campo 2 | ×1,6 vs Dron y Zángano |
+| Tanque | 650 | 34 (área 0,6) | 3 | 4 | Taller de robots | ×3 vs Barrera, prefiere torretas |
+| Dron artillero (aéreo) | 80 | 24 (área 1,3) | 2,6 | 3 | Helipuerto | ×1,6 vs Soldado, ignora barreras |
+
+| Invasor | Tipo | Rol | Prioridad de objetivo |
+|---|---|---|---|
+| Brutus | mutante | tanque cuerpo a cuerpo | carga contra lo más pesado (Tanques) |
+| Chispa | ciborg | rápido y frágil | busca lo frágil (Francotiradores y Drones) |
+| Lanzarrocas | robot | a distancia (plasma) | el más cercano |
+| Zángano | robot volador | aéreo, ignora barreras | caza unidades aéreas |
+| Ciborg Élite | ciborg | granadas de área | el grupo más numeroso |
+| Titán Mecánico | robot ×3 | jefe final | el de más vida; barra propia |
+
+> Adaptación: en esta versión los invasores **defienden** sus campamentos (caen como refuerzos mientras atacas).
+> Por eso sus prioridades apuntan a tus tropas y no a tus edificios. Un modo de defensa en tu propia base queda en
+> la hoja de ruta.
+
+Las unidades cuerpo a cuerpo (alcance < 1,5) no pueden golpear a las aéreas.
 
 ## 5. Combate
+- **Despliegue** fuera de la zona roja (1 casilla alrededor de cada estructura viva). La tropa baja desde el aire
+  levantando polvo.
+- **Movimiento**: A\* de 8 direcciones. Las estructuras bloquean y las barreras cuestan 6 (se pueden atravesar
+  rompiéndolas). Se recalcula cada 1,5 s o cuando cae algo. Las unidades aéreas vuelan en línea recta. La separación
+  entre unidades evita que se amontonen.
+- **Oleadas**: `makeWaves` reparte `min(16, 2 + 1,3 × nivel)` invasores en grupos de 4, cada 16 s desde el primer
+  despliegue (o a los 8 s si no despliegas). Cada cápsula cae en 1,1 s, deja un cráter y sacude la cámara.
+- **Torretas**: ametralladora (3 disparos/s), lanzamisiles (área 1,1) y láser (instantáneo). Giran hacia su objetivo
+  antes de disparar.
+- **Derrumbe por etapas**: por debajo del 66 % de vida aparecen grietas y barra de vida, por debajo del 50 % humo
+  y por debajo del 25 % fuego. Al caer, el sprite se hunde entre polvo y quedan escombros y un cráter.
+- **Cámara**: sacudida en explosiones y aterrizajes, y cámara lenta (×0,3 durante 1,2 s) al destruir el Cuartel
+  General enemigo.
+- **Duración**: 3 min. **Estrellas**: 50 %, Cuartel General destruido y 100 % (más el jefe, si lo hay).
+- **Botín** = `botín base × % × (1 + bono de Radar)`. **Trofeos** = `(8 + 2 × nivel) × estrellas / 3`, o −5 si pierdes.
 
-- **Despliegue:** se toca el mapa fuera de la *zona roja* (1 casilla alrededor de cada edificio vivo).
-- **IA de tropas atacantes:** buscan el edificio vivo más cercano (sin contar murallas ni decoración). El Gigante va primero a por las torres. Si un defensor se acerca a menos de 3 casillas, se defienden.
-- **Murallas:** si el siguiente paso de una tropa cae en una muralla viva, la tropa la ataca hasta romperla.
-- **Torres:** disparan a la tropa atacante más cercana dentro de su alcance.
-- **Defensores:** si la base tiene Cuartel, al acercarse un atacante a menos de 7 casillas salen `min(10, nivel)` tropas defensoras que persiguen al atacante más cercano.
-- **Duración:** máximo 3 min (`CONFIG.attackSeconds`). Termina también al llegar al 100 % o cuando no quedan atacantes vivos ni en reserva.
-- **Estrellas:** ⭐ ≥ 50 % de destrucción · ⭐ Ayuntamiento destruido · ⭐ 100 %. El porcentaje no cuenta murallas ni decoración.
-- **Botín:** `botínBase × %destrucción`, limitado por tu capacidad. `botínBase ≈ 180 + 140 × nivel` de oro y comida y `150 + 120 × nivel` de madera (±20 %).
-- **XP:** `10 + %/2 + 20 × estrellas + 3 × nivelEnemigo`.
-- **Trofeos:** con victoria, `trofeosBase × estrellas / 3` (`trofeosBase = 8 + 2 × nivel`); con derrota, −5.
-- Las tropas que no se despliegan y las que sobreviven **vuelven al ejército**.
+## 6. Campaña
+10 capítulos (`CAMPAIGN` en `data.js`) con nivel, semilla fija, diálogo de entrada y diálogo de salida. Se juegan
+en orden; el capítulo 10 trae al Titán Mecánico. Los campamentos rivales usan la dificultad `state.campaign` (+0,
++1 y +2).
 
-## 6. Bases enemigas procedurales
+## 7. Guardado y migración
+- Clave `fortalezaViva.save.v1` (se mantiene para encontrar las partidas antiguas). El campo `version` vale 2.
+- `migrateV1` (en `state.js`) convierte los tipos de edificio (`townhall`→`hq`, `farm`→`hydro`, `mine`→`supply`,
+  `sawmill`→`foundry`, `storage`→`depot`, `barracks`→`training`, `tower`→`turret`, `wall`→`barrier`;
+  la decoración pasa a sacos, banderas y jeep), los recursos (`gold/food/wood/gems`→`money/rations/metal/credits`),
+  las tropas y la cola (`warrior/archer/giant/mage`→`soldier/sniper/tank/drone`) y las estadísticas. Además abre
+  las parcelas donde ya había edificios. Se aplica al cargar y al importar.
+- `tools/fixtures/partida-v1.json` es una partida real de la v1 para probarla.
 
-Se generan con una semilla (`mulberry32`), así que la misma semilla produce siempre la misma base:
+## 8. Cómo agregar un edificio nuevo
+1. **Datos**: añade una entrada en `BUILDINGS` (`data.js`) con `name`, `category`, `size`, `height`, `cost`,
+   `time`, `hp`, `xp`, `reqLevel`, `maxCount` (5 valores, uno por nivel de Cuartel General) y `desc`.
+   Si produce algo, añade `produces` y `rate`; si da capacidad, `capacity`.
+2. **Arte**: añade `ART.<tipo>(g, o)` en `render/buildingsArt.js`. Usa las primitivas de `render/shapes.js`
+   (`box`, `cylinder`, `tentPrism`, `quonset`, `windowLeft`, `antennaMast`…), cuyas coordenadas son casillas locales
+   (0…size) y la altura en píxeles. Registra luces nocturnas en `o.meta.lights` y chimeneas en `o.meta.smoke`
+   (`{gx, gy, z}`). Llama a `levelDetails(g, o, alturaDelTecho)` para heredar los detalles por nivel.
+3. **Efecto** (opcional): si da un bono, añade una función en `state.js` (como `lootBonus`) y úsala donde haga falta.
 
-- Ayuntamiento en el centro, de nivel `1 + nivel/2`.
-- Anillo de murallas (desde el nivel 2) de radio `3 + nivel/3` (máx. 6), con huecos que disminuyen con el nivel.
-- Torres dentro del anillo: `ceil(nivel/2)` (máx. 6).
-- Fuera del anillo: `1 + nivel/2` productores de cada tipo, almacenes, cuartel (desde el nivel 2) y árboles.
-- Nivel de cada edificio: `1 + (nivel−1)/2` (+1 con un 30 % de probabilidad), máximo 5.
-- **Dificultad creciente:** se ofrecen 3 rivales de nivel `campaña`, `campaña+1` y `campaña+2`. Ganar contra un nivel ≥ campaña sube la campaña.
+Aparece solo en el menú Construir (con retrato generado de su sprite), en los caminos automáticos y en el guardado.
 
-## 7. Ataques recibidos (simulados)
+## 9. Cómo agregar un enemigo nuevo
+1. **Datos**: añade una entrada en `ENEMIES` (`data.js`): `name`, `body` (`organic`, `cyborg` o `robot`, que decide
+   cómo muere), `hp`, `damage`, `range`, `speed`, `attackRate`, `size`, `minLevel` y `target`
+   (`nearest`, `heaviest`, `fragile`, `air`, `cluster` o `strongest`). Opcionales: `air`, `splash`,
+   `projectile` (`bullet`, `plasma`, `grenade`) y `boss`.
+2. **Arte**: escribe una función `miEnemigo(ctx, u)` en `render/unitsArt.js` que dibuje con los pies en (0,0) usando
+   `blob`, `rr`, `limb` y `attackPose(u)`, y regístrala en `RIGS`. Añade su escala en `SIZES` (y su altura en
+   `AIR_Z` si vuela).
+3. **Prioridad nueva** (opcional): añade la regla en `enemyPriority` (`combat-ai.js`).
 
-Si estuviste fuera ≥ 20 min y eres nivel 2 o más, se simulan `min(3, 1 + horas/2)` ataques:
+A partir de `minLevel` aparece solo en las oleadas (`enemy.js → makeWaves`), y su retrato se genera solo.
 
-- Poder del atacante: `(12 + 9 × nivelJugador) × aleatorio(0.6–1.4)`.
-- Defensa: `Σ(nivelTorre × 14) + Σ(nivelMuralla) + 8 × nivelAyuntamiento`, × aleatorio(0.7–1.3).
-- Si la defensa gana: +4 trofeos. Si no: pierdes entre el 2 % y el 5 % de cada recurso y hasta 6 trofeos.
-
-## 8. Progresión
-
-- **XP:** construir y mejorar (`xp del edificio × nivel`), recoger (1 XP cada 40 recursos), entrenar (1 por tropa), atacar.
-- **Subir de nivel:** +3 💎 y desbloquea edificios (`reqLevel`).
-- **Misiones:** 14 logros con recompensa en gemas (`MISSIONS`), basados en estadísticas (`state.stats`).
-- **Tutorial:** 5 pasos (Granja → recoger → Cuartel → entrenar 3 → atacar) con +10 💎 al completarlo.
-- **Ranking:** 15 rivales ficticios cuyos trofeos crecen con los días desde que empezaste la partida.
-
-## 9. Arquitectura
-
-- `state` es el único objeto persistente. Los módulos se comunican con un bus de eventos (`on`/`emit` en `utils.js`).
-- Render: canvas 2D isométrico. Las cajas de los edificios se dibujan con 3 polígonos y un emoji encima; se ordenan por profundidad (`x + y`).
-- El suelo se dibuja una sola vez en un canvas aparte (caché) para ir rápido en móvil.
-- `js/bundle.js` se genera con `tools/bundle.mjs` y solo se usa al abrir con doble clic (`file://`).
+## 10. Arquitectura
+- `state` es el único objeto persistente; los módulos se comunican con `on`/`emit` (`utils.js`).
+- Bucle (`main.js`): economía → tweens → cámara → combate o vida de la base → partículas → `drawScene` → HUD cada 0,25 s.
+- `js/bundle.js` se genera con `tools/bundle.mjs`: envuelve cada módulo en su propia función, los ordena según sus
+  `import` y solo se usa al abrir con doble clic.

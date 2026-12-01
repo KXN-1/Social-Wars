@@ -1,5 +1,5 @@
 // input.js — Entrada unificada ratón/táctil: tocar, arrastrar, desplazar la cámara y zoom (rueda o pellizco).
-import { camera, screenToWorld, clampCamera } from './map.js';
+import { camera, screenToWorld, clampCamera } from './render/isometric.js';
 
 const TAP_SLOP = 8;           // píxeles que se puede mover el dedo y seguir contando como "toque"
 const pointers = new Map();   // punteros activos: id -> {x, y}
@@ -16,7 +16,7 @@ export function initInput(canvas, handlers) {
   canvas.addEventListener('pointerdown', (e) => onDown(e, canvas, handlers));
   canvas.addEventListener('pointermove', (e) => onMove(e, handlers));
   canvas.addEventListener('pointerup', (e) => onUp(e, handlers));
-  canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); press = null; pinch = null; });
+  canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); press = null; pinch = null; camera.dragging = false; });
   canvas.addEventListener('wheel', onWheel, { passive: false });
 }
 
@@ -26,6 +26,7 @@ function onDown(e, canvas, handlers) {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) {
     press = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, custom: false };
+    camera.dragging = true;
   } else if (pointers.size === 2) {
     // Empieza un pellizco: se cancela el toque/arrastre
     const [a, b] = [...pointers.values()];
@@ -63,6 +64,7 @@ function onMove(e, handlers) {
 function onUp(e, handlers) {
   pointers.delete(e.pointerId);
   if (pointers.size < 2) pinch = null;
+  if (pointers.size === 0) camera.dragging = false;
   if (!press) return;
   if (!press.moved) handlers.onTap?.(e.clientX, e.clientY);
   else if (press.custom) handlers.onDragEnd?.(e.clientX, e.clientY);

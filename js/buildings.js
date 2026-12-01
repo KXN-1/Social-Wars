@@ -1,10 +1,10 @@
 // buildings.js — Construcción, mejoras, venta, producción, recolección y entrenamiento de tropas.
 import {
-  CONFIG, BUILDINGS, TROOPS, scaledCost, productionPerHour, buildTimeMs, gemsForMs, maxCountFor,
+  CONFIG, BUILDINGS, TROOPS, scaledCost, productionPerHour, buildTimeMs, creditsForMs, maxCountFor,
 } from './data.js';
 import {
-  state, session, pay, canAfford, addRes, addXp, incStat, thLevel, countType, completedOf,
-  armyHousing, armyCapacity, maxBarracksLevel,
+  state, session, pay, canAfford, addRes, addXp, incStat, hqLevel, countType, completedOf, bestLevelOf,
+  armyHousing, armyCapacity, productionBonus,
 } from './state.js';
 import { canPlace } from './map.js';
 import { emit } from './utils.js';
@@ -22,8 +22,8 @@ export const getBuilding = (id) => state.buildings.find((b) => b.id === id) || n
 export function checkBuild(type) {
   const d = BUILDINGS[type];
   if (state.player.level < d.reqLevel) return `Requiere nivel de jugador ${d.reqLevel}`;
-  if (countType(type) >= maxCountFor(type, thLevel())) return 'Máximo alcanzado: mejora el Ayuntamiento';
-  if (!d.noBuilder && buildersBusy() >= CONFIG.builders) return 'Todos los constructores están ocupados';
+  if (countType(type) >= maxCountFor(type, hqLevel())) return maxCountFor(type, hqLevel()) === 0 ? 'Requiere un Cuartel General de más nivel' : 'Máximo alcanzado: mejora el Cuartel General';
+  if (!d.noBuilder && buildersBusy() >= CONFIG.builders) return 'Todos los ingenieros están ocupados';
   if (!canAfford(scaledCost(type, 1))) return 'Recursos insuficientes';
   return null;
 }
@@ -32,7 +32,7 @@ export function checkBuild(type) {
 export function placeNew(type, x, y) {
   const err = checkBuild(type);
   if (err) return err;
-  if (!canPlace(state.buildings, type, x, y)) return 'No hay espacio ahí';
+  if (!canPlace(state.buildings, type, x, y, null, true)) return 'No hay espacio ahí (o la parcela está bloqueada)';
   pay(scaledCost(type, 1));
   const now = Date.now();
   const b = {
@@ -52,13 +52,13 @@ export function checkUpgrade(b) {
   if (d.decor) return 'Las decoraciones no se mejoran';
   if (b.build) return 'Ya está en obras';
   if (b.level >= CONFIG.maxBuildingLevel) return 'Nivel máximo alcanzado';
-  if (b.type === 'townhall') {
-    const need = d.reqPlayerLevelByTH[b.level];
+  if (b.type === 'hq') {
+    const need = d.reqPlayerLevelByHQ[b.level];
     if (state.player.level < need) return `Requiere nivel de jugador ${need}`;
-  } else if (b.level >= thLevel()) {
-    return 'Mejora antes el Ayuntamiento';
+  } else if (b.level >= hqLevel()) {
+    return 'Mejora antes el Cuartel General';
   }
-  if (!d.noBuilder && buildersBusy() >= CONFIG.builders) return 'Todos los constructores están ocupados';
+  if (!d.noBuilder && buildersBusy() >= CONFIG.builders) return 'Todos los ingenieros están ocupados';
   if (!canAfford(scaledCost(b.type, b.level + 1))) return 'Recursos insuficientes';
   return null;
 }
@@ -92,14 +92,14 @@ export function completeBuild(b) {
 }
 
 /** Gemas para terminar ya la obra de b. */
-export const speedUpCost = (b) => (b.build ? gemsForMs(b.build.end - Date.now()) : 0);
+export const speedUpCost = (b) => (b.build ? creditsForMs(b.build.end - Date.now()) : 0);
 
 /** Termina la obra pagando gemas. */
 export function speedUp(b) {
   const cost = speedUpCost(b);
   if (!b.build) return 'No hay obra que acelerar';
-  if (state.res.gems < cost) return 'Gemas insuficientes';
-  state.res.gems -= cost;
+  if (state.res.credits < cost) return 'Créditos insuficientes';
+  state.res.credits -= cost;
   completeBuild(b);
   emit('res');
   return null;
@@ -117,7 +117,7 @@ export function sellValue(b) {
 
 /** Vende (elimina) un edificio. */
 export function sellBuilding(b) {
-  if (b.type === 'townhall') return 'No puedes vender el Ayuntamiento';
+  if (b.type === 'hq') return 'No puedes vender el Cuartel General';
   for (const [r, v] of Object.entries(sellValue(b))) addRes(r, v);
   state.buildings = state.buildings.filter((x) => x.id !== b.id);
   if (session.selectedId === b.id) session.selectedId = null;
@@ -127,7 +127,7 @@ export function sellBuilding(b) {
 
 /** Mueve un edificio a (x, y). */
 export function moveBuilding(b, x, y) {
-  if (!canPlace(state.buildings, b.type, x, y, b.id)) return 'No hay espacio ahí';
+  if (!canPlace(state.buildings, b.type, x, y, b.id, true)) return 'No hay espacio ahí (o la parcela está bloqueada)';
   b.x = x;
   b.y = y;
   emit('buildings');
@@ -137,7 +137,10 @@ export function moveBuilding(b, x, y) {
 // ================= PRODUCCIÓN =================
 
 /** Máximo que puede acumular un productor. */
-export const bufferMax = (b) => productionPerHour(b.type, b.level) * CONFIG.bufferHours;
+/** Producción por hora real de un edificio (con el bono de los generadores). */
+export const effectiveRate = (b) => productionPerHour(b.type, b.level) * (1 + productionBonus());
+
+export const bufferMax = (b) => effectiveRate(b) * CONFIG.bufferHours;
 
 /** ¿Tiene b recursos suficientes para mostrar la burbuja de recoger? */
 export function readyToCollect(b) {
@@ -152,7 +155,7 @@ export function collect(b) {
   if (!d.produces || b.stored < 1) return 0;
   const got = addRes(d.produces, Math.floor(b.stored));
   if (got <= 0) {
-    emit('toast', '¡Almacenes llenos! Construye o mejora un Almacén.');
+    emit('toast', '¡Silos llenos! Construye o mejora un Silo blindado.');
     return 0;
   }
   b.stored -= got;
@@ -170,7 +173,7 @@ export function tickEconomy(dtMs) {
     if (b.build && now >= b.build.end) completeBuild(b);
     const d = BUILDINGS[b.type];
     if (d.produces && b.level > 0) {
-      const rate = productionPerHour(b.type, b.level);
+      const rate = effectiveRate(b);
       b.stored = Math.min(bufferMax(b), b.stored + (rate * dtMs) / 3600000);
     }
   }
@@ -180,13 +183,13 @@ export function tickEconomy(dtMs) {
 // ================= ENTRENAMIENTO =================
 
 /** Velocidad de entrenamiento: cada cuartel terminado entrena en paralelo. */
-export const trainingSpeed = () => completedOf('barracks').length;
+export const trainingSpeed = () => completedOf('training').length;
 
 /** Error que impide entrenar "type", o null. */
 export function checkTrain(type) {
   const t = TROOPS[type];
-  if (!trainingSpeed()) return 'Necesitas un Cuartel terminado';
-  if (maxBarracksLevel() < t.reqBarracks) return `Requiere Cuartel nivel ${t.reqBarracks}`;
+  if (!trainingSpeed()) return 'Necesitas un Campo de entrenamiento terminado';
+  for (const [bt, lvl] of Object.entries(t.req)) if (bestLevelOf(bt) < lvl) return `Requiere ${BUILDINGS[bt].name} nivel ${lvl}`;
   if (armyHousing() + t.housing > armyCapacity()) return 'Ejército completo';
   if (!canAfford(t.cost)) return 'Recursos insuficientes';
   return null;
@@ -231,10 +234,10 @@ export function queueTimeLeft() {
 
 /** Termina toda la cola con gemas. */
 export function speedUpTraining() {
-  const cost = gemsForMs(queueTimeLeft());
+  const cost = creditsForMs(queueTimeLeft());
   if (!state.trainQueue.length) return 'La cola está vacía';
-  if (state.res.gems < cost) return 'Gemas insuficientes';
-  state.res.gems -= cost;
+  if (state.res.credits < cost) return 'Créditos insuficientes';
+  state.res.credits -= cost;
   state.trainQueue.forEach((q) => (q.msLeft = 0));
   tickTraining(1);
   emit('res');
